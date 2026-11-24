@@ -83,4 +83,24 @@ describe('events carousel', () => {
     expect(fb).not.toContain('link in bio')
     expect(ig).not.toMatch(/\$\d/)
   })
+
+  it('names the venue in each language', () => {
+    const es = [ev(1, '2026-11-28', { place: 'Biblioteca John F. Kennedy' })]
+    const en = [ev(1, '2026-11-28', { title: 'Window to English', place: 'John F. Kennedy Library' })]
+    const rows = toRows(es, en, '2026-11-23', '2026-11-29')
+    expect(rows[0].venue).toEqual({ es: 'Biblioteca John F. Kennedy', en: 'John F. Kennedy Library' })
+    expect(caption(byCity(rows), '2026-11-23', '2026-11-29', 'en')).toContain('• Sat 28 · Window to English · John F. Kennedy Library')
+    // No English place: the Spanish name stands in.
+    expect(toRows(es, [], '2026-11-23', '2026-11-29')[0].venue.en).toBe('Biblioteca John F. Kennedy')
+  })
+
+  it('gives a last day in another month its month', () => {
+    const row = (day: string, last: string, started = false) => ({ day, last, started }) as Row
+    expect(dayText(row('2026-11-23', '2027-01-03', true), 'es')).toBe('HASTA DOM 3 ENE')
+    expect(dayText(row('2026-11-23', '2027-01-03', true), 'en')).toBe('UNTIL SUN JAN 3')
+    expect(dayText(row('2026-11-28', '2026-12-01'), 'en')).toBe('SAT 28–TUE DEC 1')
+    const rows = toRows([ev(1, '2026-11-01', { endDate: '2027-01-03T12:00:00.000Z' })], [], '2026-11-23', '2026-11-29')
+    expect(caption(byCity(rows), '2026-11-23', '2026-11-29', 'es')).toContain('• Hasta el dom 3 ene · Evento 1')
+    expect(caption(byCity(rows), '2026-11-23', '2026-11-29', 'en')).toContain('• Through Sun Jan 3 · Evento 1')
+  })
 })

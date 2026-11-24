@@ -86,7 +86,8 @@ export type Row = {
   started: boolean
   title: Record<Lang, string>
   time: Record<Lang, string>
-  venue: string
+  /** The venue as each language's page names it: a place's name is translated on the event ("Biblioteca JFK" / "JFK Library"). */
+  venue: Record<Lang, string>
   city: City | null
 }
 
@@ -124,7 +125,7 @@ export function toRows(es: Event[], en: Event[], from: string, to: string): Row[
       started: dateOnly(ev.date) < from,
       title: { es: ev.title.trim(), en: (other.title || ev.title).trim() },
       time: { es: ev.timeLabel ?? '', en: other.timeLabel ?? ev.timeLabel ?? '' },
-      venue: name,
+      venue: { es: name, en: eventVenue(other).name || name },
       city,
     })
   }
@@ -175,12 +176,18 @@ export function isWeekend(from: string, to: string): boolean {
   return weekday(from) >= 5 && (weekday(to) === 0 || weekday(to) === 6) && to <= addDays(from, 2)
 }
 
-/** "SÁB 24", or "SÁB 24 – DOM 25" for a run, or "HASTA DOM 25" for one that opened earlier. */
+/**
+ * "SÁB 24", or "SÁB 24 – DOM 25" for a run, or "HASTA DOM 25" for one that
+ * opened earlier. A last day in another month carries its month: Ripley's,
+ * running to Jan 3, is "HASTA DOM 3 ENE" / "UNTIL SUN JAN 3", not "HASTA DOM 3".
+ */
 export function dayText(r: Row, lang: Lang): string {
   const wd = (iso: string) => shortWeekday(iso, lang)
-  if (r.started) return lang === 'es' ? `HASTA ${wd(r.last)} ${d(r.last)}` : `UNTIL ${wd(r.last)} ${d(r.last)}`
+  const other = r.last.slice(0, 7) !== r.day.slice(0, 7)
+  const end = other ? (lang === 'es' ? `${d(r.last)} ${monthShort(r.last, lang)}` : `${monthShort(r.last, lang)} ${d(r.last)}`) : `${d(r.last)}`
+  if (r.started) return lang === 'es' ? `HASTA ${wd(r.last)} ${end}` : `UNTIL ${wd(r.last)} ${end}`
   if (r.last === r.day) return `${wd(r.day)} ${d(r.day)}`
-  return `${wd(r.day)} ${d(r.day)}–${wd(r.last)} ${d(r.last)}`
+  return `${wd(r.day)} ${d(r.day)}–${wd(r.last)} ${end}`
 }
 
 const COPY = {
@@ -229,6 +236,9 @@ const CAPTION = {
   },
 }
 
+/** Spanish months stay lower case in a sentence: "Hasta el dom 3 ene". */
+const ES_MONTHS = new Set(Array.from({ length: 12 }, (_, i) => monthShort(`2026-${String(i + 1).padStart(2, '0')}-01`, 'es').toLowerCase()))
+
 /** "Sáb 24" for a caption line. */
 function capDay(r: Row, lang: Lang): string {
   return dayText(r, lang)
@@ -236,6 +246,7 @@ function capDay(r: Row, lang: Lang): string {
     .replace(/(^|[\s–])(\p{L})/gu, (_, a, b) => a + b.toUpperCase())
     .replace(/^Hasta (\p{L})/u, (_, w) => `Hasta el ${w.toLowerCase()}`)
     .replace(/^Until /, 'Through ')
+    .replace(/(\s)(\p{L}+)$/u, (m, sp, w) => (lang === 'es' && ES_MONTHS.has(w.toLowerCase()) ? sp + w.toLowerCase() : m))
 }
 
 /**
@@ -248,7 +259,7 @@ export function caption(groups: CityGroup[], from: string, to: string, lang: Lan
   const c = CAPTION[lang]
   const range = rangeText(from, to, lang).toLowerCase().replace(/\b([a-z])/g, (m) => (lang === 'en' ? m.toUpperCase() : m))
   const blocks = groups.map((g) => {
-    const lines = g.rows.map((r) => [`• ${capDay(r, lang)}`, r.title[lang], r.venue].filter(Boolean).join(' · '))
+    const lines = g.rows.map((r) => [`• ${capDay(r, lang)}`, r.title[lang], r.venue[lang]].filter(Boolean).join(' · '))
     return [g.name ? g.name.toUpperCase() : '', ...lines].filter(Boolean).join('\n')
   })
   const save = fbLink ? c.saveFb(fbLink) : c.save
@@ -333,14 +344,17 @@ function listHtml(lang: Lang, g: CityGroup, rows: Row[], part: number, parts: nu
   .day { flex: 0 0 auto; min-width: 140px; background: var(--yellow); border: 4px solid var(--ink); text-align: center; font-size: 23px; letter-spacing: 1px; padding: 8px 8px 5px; line-height: 1.1; }
   .day.run { font-size: 19px; max-width: 160px; }
   .txt { min-width: 0; flex: 1; }
-  .t { font-size: ${titleSize}px; line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .w { font-family: Archivo; font-size: 21px; color: #4a4f57; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Luckiest Guy's accents rise well above its line box (Ñ tops out near 0.97em, the box near 0.75em), so the
+     clamp's overflow cut "AÑOS" to "ANOS": the padding gives them room, the margin keeps the title where it was. */
+  .t { font-size: ${titleSize}px; line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-top: .25em; margin-top: -.25em; }
+  /* Time and venue may take a second line beside the mascot rather than end in "Biblioteca J…". */
+  .w { font-family: Archivo; font-size: 21px; color: #4a4f57; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .mascot { position: absolute; right: 6px; bottom: 0; height: 400px; filter: drop-shadow(6px 6px 0 rgba(12,15,20,.5)); }
   `
   const items = rows
     .map((r) => {
       const day = dayText(r, lang)
-      const where = [r.time[lang], r.venue].filter(Boolean).join(' · ')
+      const where = [r.time[lang], r.venue[lang]].filter(Boolean).join(' · ')
       return `<div class="row"><div class="lucky day${day.length > 9 ? ' run' : ''}">${esc(day)}</div>
         <div class="txt"><div class="lucky t">${escTitle(r.title[lang])}</div>${where ? `<div class="w">${esc(where)}</div>` : ''}</div></div>`
     })
