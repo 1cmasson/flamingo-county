@@ -1,0 +1,17 @@
+{
+  "name": "hialeah-permit-helper",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Flamingo County Permit Helper: independent, bilingual helper to get a Hialeah building permit ready. Not affiliated with the City of Hialeah.",
+  "type": "module",
+  "scripts": {
+    "dev": "netlify dev",
+    "deploy": "netlify deploy --prod"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
