@@ -70,3 +70,6 @@ scripts/aeo/results/
 # MapLibre browser build, copied by scripts/vendor-maplibre.mjs
 /public/vendor/maplibre/
 .civic/
+
+# private pitch pages (lib/pitches.ts): never in this public repo
+/pitch-media/

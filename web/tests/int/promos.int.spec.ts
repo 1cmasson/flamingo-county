@@ -61,6 +61,7 @@ describe('the visit counter', () => {
   it('keeps the page but never a coupon code or a dashboard key', () => {
     expect(normalizePath('/es/promo/postre-gratis/c/7K3Q9M')).toBe('/es/promo/postre-gratis/c')
     expect(normalizePath('/en/partner/abcdefghijklmnopqrstuvwx')).toBe('/en/partner')
+    expect(normalizePath('/es/pitch/abcdefghijklmnopqrstuvwx')).toBe('/es/pitch')
     expect(normalizePath('/es/promo/postre-gratis')).toBe('/es/promo/postre-gratis')
   })
 

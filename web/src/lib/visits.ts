@@ -50,10 +50,11 @@ export function normalizePath(raw: unknown): string | null {
 /**
  * A coupon's code and a partner's dashboard key are the keys to them, so a
  * stored path keeps only the page they are on: `/es/promo/x/c/7K3Q9M` is
- * counted as `/es/promo/x/c`, `/es/partner/<key>` as `/es/partner`.
+ * counted as `/es/promo/x/c`, `/es/partner/<key>` as `/es/partner`, and a
+ * private pitch page `/es/pitch/<key>` as `/es/pitch` (lib/pitches.ts).
  */
 function withoutSecrets(path: string): string {
-  return path.replace(/^(\/[a-z]{2}\/promo\/[^/]+\/c)\/.*$/, '$1').replace(/^(\/[a-z]{2}\/partner)\/.*$/, '$1')
+  return path.replace(/^(\/[a-z]{2}\/promo\/[^/]+\/c)\/.*$/, '$1').replace(/^(\/[a-z]{2}\/(?:partner|pitch))\/.*$/, '$1')
 }
 
 const HOST = /^[a-z0-9.-]{1,253}$/
