@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import { humanOnly, staffOnly } from '../fields/shared'
-import { HQ_INTERNAL, draftFingerprint, recordEvent, sendDraftPreview } from '../lib/hq'
+import { HQ_INTERNAL, alertNewDraft, draftFingerprint, recordEvent, sendDraftPreview } from '../lib/hq'
 import {
   NEEDS_MEDIA,
   PLATFORMS,
@@ -315,6 +315,8 @@ export const HqSocialDrafts: CollectionConfig = {
         void sendDraftPreview(req.payload, draft).catch((err) =>
           console.error('[hq] draft preview failed:', err instanceof Error ? err.message : err),
         )
+        // The phone alert for the HQ inbox: once when it starts waiting, not on every edit.
+        if (becamePending) alertNewDraft(req.payload, draft)
         return doc
       },
     ],

@@ -3,6 +3,8 @@ import type { Payload } from 'payload'
 
 import type { HqSpendApproval } from '../payload-types'
 import { recordEvent } from './hq'
+import { changedText, claimStatus, fingerprint, type DecideOpts, type Decision } from './hqClaim'
+import { pushOwner } from './hqPush'
 import { clip, esc, sendMessage, telegramConfigured, type InlineKeyboard } from './telegram'
 
 /**
@@ -88,6 +90,11 @@ export async function requestSpend(
     throw new Error(`Could not reach the owner on Telegram, so nothing was filed (${err instanceof Error ? err.message : err}).`)
   }
   await set(payload, request.id, { telegramMessageId: sent.message_id })
+  pushOwner(payload, {
+    title: `💸 Paid step #${request.id} waiting`,
+    body: request.cost ? `Cost: ${request.cost}` : 'Claude asked to run a paid step.',
+    tag: `spend-${request.id}`,
+  })
   await recordEvent(payload, {
     type: 'spend.requested',
     summary: `Claude asked to run a paid step: ${request.reason}`,
@@ -116,29 +123,62 @@ async function locked<T>(key: string, fn: () => Promise<T>, whenBusy: T): Promis
 const expired = (r: Pick<HqSpendApproval, 'expiresAt'>, now: Date) =>
   Boolean(r.expiresAt && new Date(r.expiresAt).getTime() < now.getTime())
 
+/** What the inbox card shows and its hash binds: the reason, the cost and the exact command. */
+export function spendFingerprint(r: Pick<HqSpendApproval, 'id' | 'reason' | 'cost' | 'command'>): string {
+  return fingerprint(['spend', r.id, r.reason, r.cost ?? null, r.command])
+}
+
 /** The owner's tap. Returns the one-line outcome for Telegram. */
-export function decideSpend(payload: Payload, id: number, action: 'approve' | 'decline', now: Date = new Date()): Promise<string> {
-  return locked(
+export async function decideSpend(
+  payload: Payload,
+  id: number,
+  action: 'approve' | 'decline',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<string> {
+  return (await decideSpendResult(payload, id, action, now, opts)).text
+}
+
+/** `decideSpend` with what happened (lib/approvals.ts): Telegram and the HQ inbox both land here. */
+export function decideSpendResult(
+  payload: Payload,
+  id: number,
+  action: 'approve' | 'decline',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<Decision> {
+  return locked<Decision>(
     `decide:${id}`,
     async () => {
       const r = await payload.findByID({ collection: 'hq-spend-approvals', id, depth: 0, overrideAccess: true }).catch(() => null)
-      if (!r) return `No request #${id}.`
-      if (r.status !== 'pending') return `#${id} is already ${r.status}.`
+      const no = (text: string): Decision => ({ text, decided: false, telegramMessageId: r?.telegramMessageId })
+      if (!r) return no(`No request #${id}.`)
+      if (r.status !== 'pending') return no(`#${id} is already ${r.status}.`)
       if (expired(r, now)) {
-        await set(payload, id, { status: 'expired' })
-        return `#${id} expired. Claude has to ask again.`
+        await claimStatus(payload, 'hq-spend-approvals', id, 'expired')
+        return no(`#${id} expired. Claude has to ask again.`)
       }
+      if (opts.hash !== undefined && opts.hash !== spendFingerprint(r)) return no(changedText(`#${id}`))
       const approve = action === 'approve'
-      await set(payload, id, { status: approve ? 'approved' : 'declined', decidedAt: now.toISOString() })
+      // pending → approved/declined in one statement: a second tap, from either channel, finds it gone.
+      if (!(await claimStatus(payload, 'hq-spend-approvals', id, approve ? 'approved' : 'declined'))) {
+        const now2 = await payload.findByID({ collection: 'hq-spend-approvals', id, depth: 0, overrideAccess: true }).catch(() => null)
+        return no(`#${id} is already ${now2?.status ?? 'handled'}.`)
+      }
+      await set(payload, id, { decidedAt: now.toISOString() })
       await recordEvent(payload, {
         type: approve ? 'spend.approved' : 'spend.declined',
         summary: `${approve ? 'Approved' : 'Declined'}: ${r.reason}`,
         refCollection: 'hq-spend-approvals',
         refId: id,
       })
-      return approve ? `✅ Approved once: ${esc(r.reason)}` : `✖️ Declined. It won't run.`
+      return {
+        text: approve ? `✅ Approved once: ${esc(r.reason)}` : `✖️ Declined. It won't run.`,
+        decided: true,
+        telegramMessageId: r.telegramMessageId,
+      }
     },
-    `#${id} is already being handled.`,
+    { text: `#${id} is already being handled.`, decided: false },
   )
 }
 
@@ -164,7 +204,9 @@ export function redeemSpend(payload: Payload, command: string, now: Date = new D
           await set(payload, r.id, { status: 'expired' })
           continue
         }
-        await set(payload, r.id, { status: 'used', usedAt: now.toISOString() })
+        // approved → used in one statement: one approval, one run.
+        if (!(await claimStatus(payload, 'hq-spend-approvals', r.id, 'used', { from: 'approved' }))) continue
+        await set(payload, r.id, { usedAt: now.toISOString() })
         await recordEvent(payload, {
           type: 'spend.used',
           summary: `Ran: ${r.reason}`,

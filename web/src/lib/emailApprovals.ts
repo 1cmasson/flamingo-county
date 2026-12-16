@@ -5,6 +5,8 @@ import type { Payload } from 'payload'
 import { hqMediaDir } from '../collections/HqMedia'
 import type { HqEmailApproval } from '../payload-types'
 import { recordEvent } from './hq'
+import { changedText, claimStatus, fingerprint, type DecideOpts, type Decision } from './hqClaim'
+import { pushOwner } from './hqPush'
 import { EMAIL_FROM, EMAIL_REPLY_TO, sendEmail, type EmailAttachment } from './resend'
 import { esc, MESSAGE_LIMIT, sendMessage, telegramConfigured, type InlineKeyboard } from './telegram'
 
@@ -192,6 +194,7 @@ export async function requestEmail(payload: Payload, input: EmailInput, now: Dat
     throw new Error(`Could not reach the owner on Telegram, so nothing was filed (${err instanceof Error ? err.message : err}).`)
   }
   await set(payload, request.id, { telegramMessageId: sent.message_id })
+  pushOwner(payload, { title: `✉️ Email #${request.id} waiting`, body: 'Claude wrote an email for you to read.', tag: `email-${request.id}` })
   await recordEvent(payload, {
     type: 'email.requested',
     summary: `Claude asked to email ${request.to}: ${request.subject}`,
@@ -206,31 +209,66 @@ const busy = new Set<number>()
 const expired = (r: Pick<HqEmailApproval, 'expiresAt'>, now: Date) =>
   Boolean(r.expiresAt && new Date(r.expiresAt).getTime() < now.getTime())
 
+/** What the inbox card shows and its hash binds: every part of the email that goes out. */
+export function emailFingerprint(
+  r: Pick<HqEmailApproval, 'id' | 'to' | 'cc' | 'subject' | 'body' | 'quote' | 'inReplyTo' | 'references' | 'attachments'>,
+): string {
+  const files = (r.attachments ?? []).map((a) => (typeof a === 'object' && a !== null ? a.id : a))
+  return fingerprint(['email', r.id, r.to, r.cc ?? null, r.subject, r.body, r.quote ?? null, r.inReplyTo ?? null, r.references ?? null, files])
+}
+
 /** The owner's tap. On Send, sends the stored email. Returns the one-line outcome for Telegram. */
-export async function decideEmail(payload: Payload, id: number, action: 'send' | 'decline', now: Date = new Date()): Promise<string> {
+export async function decideEmail(
+  payload: Payload,
+  id: number,
+  action: 'send' | 'decline',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<string> {
+  return (await decideEmailResult(payload, id, action, now, opts)).text
+}
+
+/** `decideEmail` with what happened (lib/approvals.ts): Telegram and the HQ inbox both land here. */
+export async function decideEmailResult(
+  payload: Payload,
+  id: number,
+  action: 'send' | 'decline',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<Decision> {
   // One process serves every request (SQLite pins a single instance), so this stops a double tap.
-  if (busy.has(id)) return `#${id} is already being handled.`
+  if (busy.has(id)) return { text: `#${id} is already being handled.`, decided: false }
   busy.add(id)
   try {
     const r = await payload.findByID({ collection: 'hq-email-approvals', id, depth: 0, overrideAccess: true }).catch(() => null)
-    if (!r) return `No email #${id}.`
-    if (r.status !== 'pending') return `#${id} is already ${r.status}.`
+    const no = (text: string): Decision => ({ text, decided: false, telegramMessageId: r?.telegramMessageId })
+    const yes = (text: string): Decision => ({ text, decided: true, telegramMessageId: r?.telegramMessageId })
+    if (!r) return no(`No email #${id}.`)
+    if (r.status !== 'pending') return no(`#${id} is already ${r.status}.`)
     if (expired(r, now)) {
-      await set(payload, id, { status: 'expired' })
-      return `#${id} expired. Claude has to ask again.`
+      await claimStatus(payload, 'hq-email-approvals', id, 'expired')
+      return no(`#${id} expired. Claude has to ask again.`)
+    }
+    if (opts.hash !== undefined && opts.hash !== emailFingerprint(r)) return no(changedText(`Email #${id}`))
+    // pending → declined/sending in one statement: whichever tap wins, the other finds it gone.
+    const lost = async () => {
+      const again = await payload.findByID({ collection: 'hq-email-approvals', id, depth: 0, overrideAccess: true }).catch(() => null)
+      return no(`#${id} is already ${again?.status ?? 'handled'}.`)
     }
     if (action === 'decline') {
-      await set(payload, id, { status: 'declined', decidedAt: now.toISOString() })
+      if (!(await claimStatus(payload, 'hq-email-approvals', id, 'declined'))) return lost()
+      await set(payload, id, { decidedAt: now.toISOString() })
       await recordEvent(payload, {
         type: 'email.declined',
         summary: `Not sent: ${r.subject}`,
         refCollection: 'hq-email-approvals',
         refId: id,
       })
-      return `✖️ Not sent.`
+      return yes(`✖️ Not sent.`)
     }
 
-    await set(payload, id, { status: 'sending', decidedAt: now.toISOString() })
+    if (!(await claimStatus(payload, 'hq-email-approvals', id, 'sending'))) return lost()
+    await set(payload, id, { decidedAt: now.toISOString() })
     try {
       const attachments = await loadAttachments(payload, (r.attachments ?? []) as unknown[])
       const files: EmailAttachment[] = []
@@ -257,7 +295,7 @@ export async function decideEmail(payload: Payload, id: number, action: 'send' |
         refCollection: 'hq-email-approvals',
         refId: id,
       })
-      return `✅ Sent to ${esc(r.to)}.`
+      return yes(`✅ Sent to ${esc(r.to)}.`)
     } catch (err) {
       const why = (err instanceof Error ? err.message : String(err)).slice(0, 300)
       await set(payload, id, { status: 'failed', error: why })
@@ -267,7 +305,7 @@ export async function decideEmail(payload: Payload, id: number, action: 'send' |
         refCollection: 'hq-email-approvals',
         refId: id,
       })
-      return `⚠️ Not sent: ${esc(why)}\nCheck hola@ before anything is sent again.`
+      return yes(`⚠️ Not sent: ${esc(why)}\nCheck hola@ before anything is sent again.`)
     }
   } finally {
     busy.delete(id)

@@ -1,0 +1,207 @@
+// The HQ approvals inbox (/admin/hq/inbox). Same rules as the dashboard:
+// Payload's own variables (light and dark), phone first, one column of
+// cards, and big buttons a thumb can hit.
+
+.hq-inbox {
+  max-width: 44rem;
+
+  &__cards {
+    list-style: none;
+    margin: calc(var(--base) * 0.6) 0 0;
+    padding: 0;
+    display: grid;
+    gap: calc(var(--base) * 0.6);
+  }
+
+  &__card {
+    min-width: 0;
+    padding: calc(var(--base) * 0.6);
+    border: 1px solid var(--theme-border-color);
+    border-radius: var(--style-radius-m);
+    background: var(--theme-elevation-0);
+
+    p {
+      margin: calc(var(--base) * 0.3) 0 0;
+    }
+
+    &--done {
+      background: var(--theme-elevation-50);
+    }
+  }
+
+  &__card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: calc(var(--base) * 0.3);
+  }
+
+  &__kind {
+    font-weight: 600;
+  }
+
+  &__title {
+    margin: calc(var(--base) * 0.25) 0 0;
+    font-size: calc(var(--base) * 0.8);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  &__meta {
+    font-size: 0.9em;
+    color: var(--theme-elevation-500);
+    overflow-wrap: anywhere;
+  }
+
+  &__warn {
+    color: var(--theme-warning-650, var(--theme-elevation-800));
+    font-weight: 600;
+  }
+
+  &__why {
+    font-style: italic;
+    color: var(--theme-elevation-600);
+  }
+
+  // Captions and email bodies keep their line breaks.
+  &__text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  &__media {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(70%, 1fr);
+    gap: calc(var(--base) * 0.3);
+    overflow-x: auto;
+    margin-top: calc(var(--base) * 0.4);
+    scroll-snap-type: x mandatory;
+
+    > * {
+      scroll-snap-align: start;
+    }
+  }
+
+  &__img,
+  &__video {
+    display: block;
+    width: 100%;
+    max-height: 70vh;
+    border-radius: var(--style-radius-s);
+    background: var(--theme-elevation-100);
+    object-fit: contain;
+  }
+
+  &__code {
+    margin: calc(var(--base) * 0.3) 0 0;
+    padding: calc(var(--base) * 0.4);
+    border-radius: var(--style-radius-s);
+    background: var(--theme-elevation-50);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85em;
+  }
+
+  &__diff {
+    margin: calc(var(--base) * 0.3) 0 0;
+    padding-left: calc(var(--base) * 0.8);
+    overflow-wrap: anywhere;
+  }
+
+  &__headers {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px calc(var(--base) * 0.4);
+    margin: calc(var(--base) * 0.3) 0 0;
+
+    dt {
+      color: var(--theme-elevation-500);
+    }
+
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  &__quote {
+    margin-top: calc(var(--base) * 0.3);
+    color: var(--theme-elevation-600);
+  }
+
+  &__link {
+    text-decoration: underline !important;
+    text-underline-offset: 2px;
+  }
+
+  &__outcome {
+    padding: calc(var(--base) * 0.4);
+    border-radius: var(--style-radius-s);
+    background: var(--theme-success-100, var(--theme-elevation-100));
+    white-space: pre-wrap;
+
+    &--error {
+      background: var(--theme-error-100, var(--theme-elevation-100));
+    }
+  }
+
+  &__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: calc(var(--base) * 0.4);
+    margin-top: calc(var(--base) * 0.6);
+  }
+
+  &__btn {
+    min-height: 48px;
+    padding: calc(var(--base) * 0.3) calc(var(--base) * 0.6);
+    border: 1px solid var(--theme-border-color);
+    border-radius: var(--style-radius-m);
+    background: var(--theme-elevation-50);
+    color: var(--theme-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    &--yes {
+      border-color: var(--theme-success-500, var(--theme-border-color));
+      background: var(--theme-success-500, var(--theme-elevation-800));
+      color: var(--theme-elevation-0);
+    }
+
+    &--small {
+      min-height: 36px;
+      padding: 0 calc(var(--base) * 0.4);
+      font-weight: normal;
+    }
+  }
+
+  &__push {
+    margin-top: calc(var(--base) * 0.4);
+    padding: calc(var(--base) * 0.5) calc(var(--base) * 0.6);
+    border: 1px dashed var(--theme-border-color);
+    border-radius: var(--style-radius-m);
+
+    p {
+      margin: calc(var(--base) * 0.3) 0 0;
+    }
+
+    > .hq-inbox__btn {
+      width: 100%;
+    }
+  }
+
+  &__push-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--base) * 0.3);
+  }
+}

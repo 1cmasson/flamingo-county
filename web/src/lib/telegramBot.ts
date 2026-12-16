@@ -1,17 +1,18 @@
 import type { Payload } from 'payload'
 
+import { decide, type ApprovalKind } from './approvals'
 import { buildBrief } from './brief'
 import { chatConfigured, chatReply } from './chat'
 import { requestReview } from './growth'
-import { decideEmail, parseEmailCallback } from './emailApprovals'
-import { decideDraft, parseDraftCallback } from './hq'
+import { parseEmailCallback } from './emailApprovals'
+import { parseDraftCallback } from './hq'
 import { answerCallback, editMessage, esc, ownerChatId, resolveButtons, sendMessage } from './telegram'
 import { hqStats, statsText } from './hqStats'
-import { decidePublish, parsePublishCallback } from './publishRequests'
+import { parsePublishCallback } from './publishRequests'
 import { parseReviewCallback, runReviewFromButton } from './reviewReminder'
-import { decideSpend, parseSpendCallback } from './spendApprovals'
+import { parseSpendCallback } from './spendApprovals'
 import { leadFromText, leadsReport, parseLeadStatusCallback, sendToLead, setLeadStatus } from './whatsappLeads'
-import { decideVoteBroadcast, offerKeyboard, parseVoteBroadcastCallback, parseVoteResultCallback, resultKeyboard, sendVoteResult } from './voteWhatsapp'
+import { offerKeyboard, parseVoteBroadcastCallback, parseVoteResultCallback, resultKeyboard } from './voteWhatsapp'
 
 /** The slice of a Telegram `Update` the bot reads. */
 export type TelegramUpdate = {
@@ -164,19 +165,24 @@ export async function handleUpdate(payload: Payload, update: TelegramUpdate): Pr
 
   const cb = update.callback_query
   if (cb) {
+    // Every approval below goes through `decide` (lib/approvals.ts), the same
+    // call the HQ inbox makes, so a tap here and one there can't both act.
+    const tg = (kind: ApprovalKind, id: number, yes: boolean) =>
+      decide(payload, { kind, id, action: yes ? 'approve' : 'reject', channel: 'telegram' })
+
     const spend = parseSpendCallback(cb.data)
     if (spend && cb.message) {
       await answerCallback(cb.id, spend.action === 'approve' ? 'Approving…' : 'Declining…')
-      const outcome = await decideSpend(payload, spend.id, spend.action)
-      await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome)
+      const outcome = await tg('spend', spend.id, spend.action === 'approve')
+      await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome.text)
       return
     }
 
     const email = parseEmailCallback(cb.data)
     if (email && cb.message) {
       await answerCallback(cb.id, email.action === 'send' ? 'Sending…' : 'OK, not sending…')
-      const outcome = await decideEmail(payload, email.id, email.action)
-      await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome)
+      const outcome = await tg('email', email.id, email.action === 'send')
+      await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome.text)
       return
     }
 
@@ -202,7 +208,7 @@ export async function handleUpdate(payload: Payload, update: TelegramUpdate): Pr
     const vote = parseVoteBroadcastCallback(cb.data)
     if (vote && cb.message) {
       await answerCallback(cb.id, vote.action === 'send' ? 'Enviando…' : 'OK, no se envía')
-      const outcome = await decideVoteBroadcast(payload, vote.pollId, vote.action)
+      const outcome = await tg('vote', vote.pollId, vote.action === 'send')
       await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome.text)
       if (outcome.retry)
         await sendMessage('Reintentar los que fallaron:', { chatId: cb.message.chat.id, keyboard: offerKeyboard(vote.pollId, outcome.retry) })
@@ -213,7 +219,7 @@ export async function handleUpdate(payload: Payload, update: TelegramUpdate): Pr
     const resultPoll = parseVoteResultCallback(cb.data)
     if (resultPoll && cb.message) {
       await answerCallback(cb.id, 'Enviando…')
-      const outcome = await sendVoteResult(payload, resultPoll)
+      const outcome = await tg('vote-result', resultPoll, true)
       await sendMessage(outcome.text, { chatId: cb.message.chat.id })
       if (outcome.retry)
         await sendMessage('Reintentar los que fallaron:', { chatId: cb.message.chat.id, keyboard: resultKeyboard(resultPoll, outcome.retry) })
@@ -223,8 +229,8 @@ export async function handleUpdate(payload: Payload, update: TelegramUpdate): Pr
     const publish = parsePublishCallback(cb.data)
     if (publish && cb.message) {
       await answerCallback(cb.id, publish.action === 'publish' ? 'Publishing…' : 'Rejecting…')
-      const outcome = await decidePublish(payload, publish.id, publish.action)
-      await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome)
+      const outcome = await tg('publish', publish.id, publish.action === 'publish')
+      await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome.text)
       return
     }
 
@@ -236,8 +242,8 @@ export async function handleUpdate(payload: Payload, update: TelegramUpdate): Pr
     // Answer first: Telegram shows a spinner on the button until it hears back,
     // and a Postiz upload can take a while.
     await answerCallback(cb.id, parsed.action === 'approve' ? 'Scheduling…' : 'Rejecting…')
-    const outcome = await decideDraft(payload, parsed.id, parsed.action)
-    await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome)
+    const outcome = await tg('social', parsed.id, parsed.action === 'approve')
+    await resolveButtons(cb.message.chat.id, cb.message.message_id, outcome.text)
     return
   }
 

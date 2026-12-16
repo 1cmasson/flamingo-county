@@ -49,6 +49,7 @@ import { HqUses } from './collections/HqUses'
 import { HqExperiments } from './collections/HqExperiments'
 import { HqReelReviews } from './collections/HqReelReviews'
 import { HqArtworkUploads } from './collections/HqArtworkUploads'
+import { HqPushSubscriptions } from './collections/HqPushSubscriptions'
 import { eveningWrap } from './jobs/eveningWrap'
 import { graphTelemetry } from './jobs/graphTelemetry'
 import { morningBrief } from './jobs/morningBrief'
@@ -90,6 +91,17 @@ export default buildConfig({
           path: '/hq',
           exact: true,
           meta: { title: 'HQ' },
+        },
+        /**
+         * The approvals inbox at /admin/hq/inbox: Approve / Reject beside
+         * Telegram, through the same decision (lib/approvals.ts), plus phone
+         * alerts. Owner only (lib/hqOwner.ts). See components/hq/HqInbox.tsx.
+         */
+        hqInbox: {
+          Component: '/components/hq/HqInbox#HqInbox',
+          path: '/hq/inbox',
+          exact: true,
+          meta: { title: 'HQ inbox' },
         },
       },
     },
@@ -138,6 +150,7 @@ export default buildConfig({
     HqExperiments,
     HqReelReviews,
     HqArtworkUploads,
+    HqPushSubscriptions,
   ],
   globals: [SiteSettings, AboutPage, ListYourSpotPage, LinkPage, HqPlaybook],
 
