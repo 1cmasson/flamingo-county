@@ -63,13 +63,14 @@ const originOf = (url: string | undefined | null): string | null => {
 }
 
 /**
- * The origins this site answers on: the configured public URL, and the host
- * the request came in on (through Railway's and Cloudflare's forwarding
- * headers, since `req.url` may carry the internal one).
+ * The origins this site answers on: the configured public URL, the request's
+ * own URL, and the host it came in on through Railway's and Cloudflare's
+ * forwarding headers (`req.url` may carry the internal one). A browser on
+ * another site sends its own origin, which is none of these.
  */
 export function siteOrigins(req: Request): Set<string> {
   const out = new Set<string>()
-  for (const u of [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_SERVER_URL]) {
+  for (const u of [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_SERVER_URL, req.url]) {
     const o = originOf(u)
     if (o) out.add(o)
   }

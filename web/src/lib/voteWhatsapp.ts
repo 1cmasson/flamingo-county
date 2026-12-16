@@ -324,12 +324,13 @@ export async function decideVoteBroadcastResult(
     await markOffer(payload, pollId, { state: 'skipped', at: now.toISOString() })
     return say('⏭️ No se envió. Nadie recibió el aviso de esta votación.')
   }
-  if (offer?.state === 'skipped') return say('⏭️ Ya se saltó. No se envió nada.')
   if (!restConfigured()) return say('❌ WhatsApp no está configurado en el servidor (TWILIO_*). No se envió nada.')
   if (sending.has(pollId)) return say('⏳ Ya se está enviando.')
   const p = await pollInBoth(payload, pollId)
   if (!p) return say('❌ No encontré esa votación.')
   if (p.poll.closesAt && new Date(p.poll.closesAt).getTime() <= now.getTime()) return say('🔒 Esa votación ya cerró. No se envió nada.')
+  // Skipped already (in the inbox, or here): a Send can't undo that.
+  if (offer?.state === 'skipped') return say('⏭️ Ya se saltó. No se envió nada.')
   if (fromHq && opts.hash !== voteOfferFingerprint(p)) return say(changedText('La votación'))
   // The first Send (from either channel) moves the offer on; from the inbox, losing that means it's taken.
   if (offer?.state === 'offered' && !(await claimEventData(payload, offer.id, 'state', 'offered', 'sending')) && fromHq) {

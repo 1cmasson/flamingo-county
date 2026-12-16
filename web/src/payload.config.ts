@@ -232,7 +232,8 @@ export default buildConfig({
      * lib/spendApprovals.ts, and `hq-email-approvals`, lib/emailApprovals.ts)
      * must never be added to
      * this list: a generic update tool on it would let a client approve its
-     * own request.
+     * own request. Nor `hq-push-subscriptions`: a client that could add a row
+     * there could have the owner's approval alerts sent to itself.
      */
     mcpPlugin({
       collections: {

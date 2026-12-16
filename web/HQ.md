@@ -149,6 +149,57 @@ Approve / Reject and Publish / Reject. The Monday review reminder has one,
 Only `TELEGRAM_OWNER_CHAT_ID` gets answers. Anyone else is ignored without a
 reply.
 
+## The approvals inbox
+
+`/admin/hq/inbox` (admin nav: **✅ Approvals inbox**) lists everything waiting
+for the owner's tap, with the same buttons as Telegram: social drafts (video
+or photo, caption, platforms, Miami time), site publish requests (the change
+list and a link to the draft), paid steps (cost and the exact command), emails
+(every word, with the To, Cc and Subject), the weekly vote's WhatsApp notice
+and the vote winner's WhatsApp send. It lists by status, so a draft whose
+Telegram preview never went out still shows. Built for the iPhone.
+
+**Telegram keeps working beside it.** Both channels call the same
+`decide` (`src/lib/approvals.ts`), and every item moves out of `pending` in a
+single conditional UPDATE (`src/lib/hqClaim.ts`), so a tap in Telegram and one
+in the inbox can never both schedule, publish, send or run anything. When the
+inbox decides, the item's Telegram message loses its buttons and gets a reply
+saying it was done in HQ. WhatsApp sends also claim each number in one
+statement before sending it, so nobody gets a notice twice.
+
+**Bound to what he saw.** Each card carries a hash of exactly what it shows
+(`draftFingerprint` for drafts, and the same idea for the others). The inbox
+posts that hash; if the item changed since the page loaded, nothing happens
+and the card says to reload.
+
+**Owner only** (`src/lib/hqOwner.ts`). The decide endpoint
+(`/api/hq/inbox/decide`) and the alerts endpoint (`/api/hq/push`) take only
+the logged-in admin session from the cookie, and only for the account named in
+`HQ_OWNER_EMAIL`. Any request with an `Authorization` header is refused, so
+Claude's MCP key can never approve, and there is no MCP tool for it either.
+CSRF: same `Origin`, `Sec-Fetch-Site: same-origin`, and a token the page
+renders. Another admin user sees no cards.
+
+**Phone alerts.** "Turn on alerts on this device" on the inbox subscribes the
+browser (Web Push, `public/hq-sw.js`, saved in `hq-push-subscriptions`). A new
+draft, publish request, paid step, email, vote notice or vote winner then
+alerts every saved device, next to its Telegram message, never instead of it.
+An alert says only what kind of item and its number; the detail is behind the
+login. On iPhone, alerts only work from the Home Screen app (iOS 16.4+): open
+the inbox in Safari, Share → Add to Home Screen, open it from there and tap
+the button. **Send a test** checks a device.
+
+| Variable | Value |
+| --- | --- |
+| `HQ_OWNER_EMAIL` | the owner's admin login email. Unset, the inbox is off (Telegram unaffected). |
+| `VAPID_PUBLIC_KEY` | Web Push public key. Generate a pair once: `npx web-push generate-vapid-keys`. |
+| `VAPID_PRIVATE_KEY` | its private key. Server only. |
+| `VAPID_SUBJECT` | a contact for the push services, e.g. `mailto:hola@flamingocounty.com`. |
+
+Without the three `VAPID_*`, no alert is sent and nothing fails; the inbox
+works without them. Changing the keys means turning alerts on again on each
+device.
+
 ## Chatting with the bot
 
 With `OPENROUTER_API_KEY` and `HQ_CHAT_MODEL` set, a plain message to the bot

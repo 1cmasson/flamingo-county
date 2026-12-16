@@ -62,7 +62,7 @@ export async function HqInbox({ initPageResult, params, searchParams }: AdminVie
       <link href="/uploads/flamingo-city-favicon-180.png" rel="apple-touch-icon" />
       <meta content="yes" name="apple-mobile-web-app-capable" />
       <meta content="HQ" name="apple-mobile-web-app-title" />
-      <SetStepNav nav={[{ label: 'HQ', url: '/hq' }, { label: 'Inbox' }]} />
+      <SetStepNav nav={[{ label: 'HQ', url: at('/hq') }, { label: 'Inbox' }]} />
       <Gutter className={`hq-dash ${base}`}>
         <header className="hq-dash__head">
           <h1>

@@ -171,7 +171,7 @@ async function publishCards(payload: Payload, now: Date): Promise<InboxCard[]> {
       publish: {
         collection: r.collection,
         reason: r.reason ?? null,
-        lines: lines.filter((l) => !l.startsWith('⚠️')),
+        lines: lines.filter((l) => !l.startsWith('⚠️')).map((l) => l.replace(/^•\s*/, '')),
         adminUrl: `${admin}/${global ? `globals/${r.collection}` : `collections/${r.collection}/${r.targetId}`}`,
       },
     })

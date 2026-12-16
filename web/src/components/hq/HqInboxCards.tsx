@@ -128,7 +128,8 @@ function Body({ card }: { card: InboxCard }) {
                     key={m.url}
                     playsInline
                     preload="metadata"
-                    src={m.url}
+                    // #t=0.1: iPhone Safari shows the first frame instead of a black box.
+                    src={`${m.url}#t=0.1`}
                   />
                 ) : (
                   // Staff-only file: the browser sends the admin's cookie.
