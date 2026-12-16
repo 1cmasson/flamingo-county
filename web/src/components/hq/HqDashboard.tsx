@@ -56,6 +56,11 @@ export async function HqDashboard({ initPageResult, params, searchParams }: Admi
         <header className={`${base}__head`}>
           <h1>Flamingo HQ</h1>
           <p className={`${base}__sub`}>Read-only. Times are Miami. As of {miamiTime(now)}.</p>
+          <p className={`${base}__sub`}>
+            <Link className={`${base}__all`} href={at('/hq/inbox')} prefetch={false}>
+              ✅ Approvals inbox: approve or reject here, with phone alerts
+            </Link>
+          </p>
         </header>
 
         <nav aria-label="Waiting on you" className={`${base}__stats`}>
@@ -146,7 +151,7 @@ export async function HqDashboard({ initPageResult, params, searchParams }: Admi
             count={d.publishRequests.count}
             empty="No publish requests."
             href={at(d.publishRequests.href)}
-            note="Publish or reject from Telegram."
+            note="Publish or reject in Telegram or the approvals inbox."
             title="Publish requests"
           >
             {d.publishRequests.items.map((r) => (

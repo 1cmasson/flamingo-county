@@ -1,0 +1,15 @@
+{
+  "name": "Flamingo HQ",
+  "short_name": "HQ",
+  "description": "Flamingo County's approvals inbox.",
+  "id": "/admin/hq/inbox",
+  "start_url": "/admin/hq/inbox",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ff2e88",
+  "icons": [
+    { "src": "/uploads/flamingo-city-favicon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/uploads/flamingo-city-favicon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

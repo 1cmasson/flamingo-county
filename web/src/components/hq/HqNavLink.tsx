@@ -30,7 +30,9 @@ export function HqNavLink() {
     },
   } = useConfig()
   const href = formatAdminURL({ adminRoute, path: '/hq' })
+  const inboxHref = formatAdminURL({ adminRoute, path: '/hq/inbox' })
   const active = pathname === href
+  const inboxActive = pathname === inboxHref
 
   // undefined until the group is looked for, so the link never shows in the
   // wrong place first; null when there is no group to join.
@@ -50,20 +52,28 @@ export function HqNavLink() {
     return () => el.remove()
   }, [])
 
-  const label = (
+  const item = (to: string, on: boolean, id: string, text: string) => {
+    const label = (
+      <>
+        {on && <div className="nav__link-indicator" />}
+        <span className="nav__link-label">{text}</span>
+      </>
+    )
+    return on ? (
+      <div className="nav__link" id={id}>
+        {label}
+      </div>
+    ) : (
+      <Link className="nav__link" href={to} id={id} prefetch={false}>
+        {label}
+      </Link>
+    )
+  }
+  const link = (
     <>
-      {active && <div className="nav__link-indicator" />}
-      <span className="nav__link-label">🦩 HQ dashboard</span>
+      {item(href, active, 'nav-hq', '🦩 HQ dashboard')}
+      {item(inboxHref, inboxActive, 'nav-hq-inbox', '✅ Approvals inbox')}
     </>
-  )
-  const link = active ? (
-    <div className="nav__link" id="nav-hq">
-      {label}
-    </div>
-  ) : (
-    <Link className="nav__link" href={href} id="nav-hq" prefetch={false}>
-      {label}
-    </Link>
   )
 
   if (slot === undefined) return null

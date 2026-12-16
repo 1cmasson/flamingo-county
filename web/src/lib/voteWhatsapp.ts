@@ -5,6 +5,16 @@ import type { StoryPoll, VoteWhatsappOptin } from '../payload-types'
 import { routes } from './routes'
 import { pollTally, pollWinner, siteVotesFor } from './storyPolls'
 import { absUrl } from './site'
+import {
+  changedText,
+  claimEventData,
+  claimOptinSend,
+  fingerprint,
+  setEventMessageId,
+  type DecideOpts,
+  type Decision,
+} from './hqClaim'
+import { pushOwner } from './hqPush'
 import { esc, sendMessage, telegramConfigured, type InlineKeyboard } from './telegram'
 import { restConfigured, sendTemplate } from './whatsapp'
 
@@ -108,7 +118,7 @@ function audienceWhere(pollId: number): Where {
   }
 }
 
-async function audience(payload: Payload, pollId: number): Promise<VoteWhatsappOptin[]> {
+export async function audience(payload: Payload, pollId: number): Promise<VoteWhatsappOptin[]> {
   const { docs } = await payload.find({
     collection: 'vote-whatsapp-optins',
     where: audienceWhere(pollId),
@@ -120,9 +130,9 @@ async function audience(payload: Payload, pollId: number): Promise<VoteWhatsappO
   return docs
 }
 
-type PollInBoth = { poll: StoryPoll; es: StoryPoll; en: StoryPoll }
+export type PollInBoth = { poll: StoryPoll; es: StoryPoll; en: StoryPoll }
 
-async function pollInBoth(payload: Payload, id: number): Promise<PollInBoth | null> {
+export async function pollInBoth(payload: Payload, id: number): Promise<PollInBoth | null> {
   const get = (locale: Lang) =>
     payload
       .findByID({ collection: 'story-polls', id, locale, fallbackLocale: locale === 'en' ? 'es' : 'en', depth: 0, overrideAccess: true })
@@ -202,12 +212,20 @@ export async function offerVoteBroadcasts(payload: Payload, now: Date = new Date
       },
       overrideAccess: true,
     })
+    let messageId: number
     try {
-      await sendMessage(offerText(p, people), { keyboard: offerKeyboard(open.id, people.length) })
+      messageId = (await sendMessage(offerText(p, people), { keyboard: offerKeyboard(open.id, people.length) })).message_id
     } catch (err) {
       await payload.delete({ collection: 'hq-events', id: claim.id, overrideAccess: true }).catch(() => undefined)
       throw err
     }
+    // Kept so a decision in the HQ inbox can close this message's buttons.
+    await setEventMessageId(payload, claim.id, messageId).catch(() => undefined)
+    pushOwner(payload, {
+      title: '🗳️ Vote notice ready to send',
+      body: `${p.es.title}: ${people.length} WhatsApp subscriber${people.length === 1 ? '' : 's'}`,
+      tag: `vote-${open.id}`,
+    })
     offered++
   }
   return offered
@@ -248,9 +266,61 @@ export async function decideVoteBroadcast(
   pollId: number,
   action: 'send' | 'skip',
   now: Date = new Date(),
+  opts: DecideOpts = {},
 ): Promise<{ text: string; retry: number }> {
-  const say = (text: string, retry = 0) => ({ text, retry })
+  const out = await decideVoteBroadcastResult(payload, pollId, action, now, opts)
+  return { text: out.text, retry: out.retry ?? 0 }
+}
+
+/** The offer's `hq-events` row and its state, if it was offered. */
+export async function findOffer(payload: Payload, pollId: number) {
+  const { docs } = await payload.find({
+    collection: 'hq-events',
+    where: { and: [{ type: { equals: VOTE_OFFER_EVENT } }, { refId: { equals: String(pollId) } }] },
+    limit: 1,
+    depth: 0,
+    overrideAccess: true,
+  })
+  const ev = docs[0]
+  if (!ev) return null
+  const data = ev.data && typeof ev.data === 'object' && !Array.isArray(ev.data) ? (ev.data as Record<string, unknown>) : {}
+  const messageId = typeof data.telegramMessageId === 'number' ? data.telegramMessageId : null
+  return { id: ev.id, state: typeof data.state === 'string' ? data.state : null, data, telegramMessageId: messageId }
+}
+
+/** What the inbox card shows and its hash binds: the vote's words and link in both languages. */
+export function voteOfferFingerprint(p: PollInBoth): string {
+  return fingerprint(['vote', p.poll.id, p.poll.slug, p.es.title, p.es.question ?? null, p.en.question ?? null, p.poll.closesAt ?? null])
+}
+
+/**
+ * `decideVoteBroadcast` with what happened (lib/approvals.ts): Telegram and
+ * the HQ inbox both land here. The offer moves from `offered` in one
+ * statement, so the inbox can't send or skip what Telegram already did, and
+ * each number is claimed in one statement before its send, so nobody gets
+ * the notice twice. A Telegram retry after failures still works: it sends
+ * only to the numbers that didn't get it.
+ */
+export async function decideVoteBroadcastResult(
+  payload: Payload,
+  pollId: number,
+  action: 'send' | 'skip',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<Decision> {
+  const offer = await findOffer(payload, pollId)
+  const msg = offer?.telegramMessageId ?? null
+  const say = (text: string, retry = 0, decided = false): Decision => ({ text, retry, decided, telegramMessageId: msg })
+  const fromHq = opts.hash !== undefined
+  if (fromHq && offer?.state !== 'offered') {
+    return say(offer?.state === 'skipped' ? '⏭️ Ya se saltó.' : offer ? '✅ Ya se envió.' : '❌ Esa votación no se ofreció.')
+  }
   if (action === 'skip') {
+    if (offer && offer.state === 'offered') {
+      if (!(await claimEventData(payload, offer.id, 'state', 'offered', 'skipped'))) return say('✅ Ya se decidió.')
+      await markOffer(payload, pollId, { state: 'skipped', at: now.toISOString() })
+      return say('⏭️ No se envió. Nadie recibió el aviso de esta votación.', 0, true)
+    }
     await markOffer(payload, pollId, { state: 'skipped', at: now.toISOString() })
     return say('⏭️ No se envió. Nadie recibió el aviso de esta votación.')
   }
@@ -259,6 +329,13 @@ export async function decideVoteBroadcast(
   const p = await pollInBoth(payload, pollId)
   if (!p) return say('❌ No encontré esa votación.')
   if (p.poll.closesAt && new Date(p.poll.closesAt).getTime() <= now.getTime()) return say('🔒 Esa votación ya cerró. No se envió nada.')
+  // Skipped already (in the inbox, or here): a Send can't undo that.
+  if (offer?.state === 'skipped') return say('⏭️ Ya se saltó. No se envió nada.')
+  if (fromHq && opts.hash !== voteOfferFingerprint(p)) return say(changedText('La votación'))
+  // The first Send (from either channel) moves the offer on; from the inbox, losing that means it's taken.
+  if (offer?.state === 'offered' && !(await claimEventData(payload, offer.id, 'state', 'offered', 'sending')) && fromHq) {
+    return say('⏳ Ya se está enviando.')
+  }
 
   sending.add(pollId)
   let sent = 0
@@ -270,13 +347,8 @@ export async function decideVoteBroadcast(
       if (!fresh || fresh.status !== 'active' || fresh.lastPollSentId === pollId) continue
       const lang = langOf(fresh.lang)
       const before = { lastPollSentId: fresh.lastPollSentId ?? null, lastPollSentAt: fresh.lastPollSentAt ?? null }
-      await payload.update({
-        collection: 'vote-whatsapp-optins',
-        id: fresh.id,
-        data: { lastPollSentId: pollId, lastPollSentAt: now.toISOString() },
-        overrideAccess: true,
-        depth: 0,
-      })
+      // Marked sent in one statement before the send: only the call that marks it sends.
+      if (!(await claimOptinSend(payload, fresh.id, pollId, 'last_poll_sent_id', now.toISOString()))) continue
       try {
         await sendTemplate(fresh.phone, VOTE_TEMPLATES.open[lang], openVars(lang, p[lang].question ?? p[lang].title, p.poll.slug))
         sent++
@@ -291,7 +363,7 @@ export async function decideVoteBroadcast(
   }
   await markOffer(payload, pollId, { state: 'sent', at: now.toISOString(), sent, failed })
   if (!sent && !failed) return say('✅ Ya les había llegado a todos. No se envió nada nuevo.')
-  return say(`📣 Enviado a ${sent}${failed ? ` · ❌ fallaron ${failed}. El botón de abajo reintenta solo esos.` : '.'}`, failed)
+  return say(`📣 Enviado a ${sent}${failed ? ` · ❌ fallaron ${failed}. El botón de abajo reintenta solo esos.` : '.'}`, failed, true)
 }
 
 /* -------------------------------------------------------------- winner */
@@ -337,7 +409,56 @@ const sendingResult = new Set<number>()
  * put back if Twilio refuses it (a second tap retries only those).
  */
 export async function sendVoteResult(payload: Payload, pollId: number, now: Date = new Date()): Promise<{ text: string; retry: number }> {
-  const say = (text: string, retry = 0) => ({ text, retry })
+  const out = await decideVoteResult(payload, pollId, 'send', now)
+  return { text: out.text, retry: out.retry ?? 0 }
+}
+
+/** The vote's `poll.closed` row (lib/pollWinnerNotice.ts): its Telegram message and whether the owner skipped the winner send. */
+export async function findClosedNotice(payload: Payload, pollId: number) {
+  const { docs } = await payload.find({
+    collection: 'hq-events',
+    where: { and: [{ type: { equals: 'poll.closed' } }, { refId: { equals: String(pollId) } }] },
+    limit: 1,
+    depth: 0,
+    overrideAccess: true,
+  })
+  const ev = docs[0]
+  if (!ev) return null
+  const data = ev.data && typeof ev.data === 'object' && !Array.isArray(ev.data) ? (ev.data as Record<string, unknown>) : {}
+  return {
+    id: ev.id,
+    resultState: typeof data.resultState === 'string' ? data.resultState : null,
+    telegramMessageId: typeof data.telegramMessageId === 'number' ? data.telegramMessageId : null,
+  }
+}
+
+/** What the inbox card shows and its hash binds: the vote and the option that won. */
+export function voteResultFingerprint(p: PollInBoth, winnerKey: string): string {
+  const title = (lang: Lang) => p[lang].options?.find((o) => o.key === winnerKey)?.title ?? null
+  return fingerprint(['vote-result', p.poll.id, p.poll.slug, winnerKey, title('es'), title('en')])
+}
+
+/**
+ * The winner send, from Telegram's button or the HQ inbox (lib/approvals.ts).
+ * Each number is claimed in one statement before its send, so a tap in both
+ * places (or twice) never sends anyone the winner twice. Skip (inbox only)
+ * just takes it off the inbox; nothing goes out.
+ */
+export async function decideVoteResult(
+  payload: Payload,
+  pollId: number,
+  action: 'send' | 'skip',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<Decision> {
+  const notice = await findClosedNotice(payload, pollId)
+  const say = (text: string, retry = 0, decided = false): Decision => ({ text, retry, decided, telegramMessageId: notice?.telegramMessageId ?? null })
+  if (notice?.resultState === 'skipped') return say('⏭️ Ya se saltó. No se envió nada.')
+  if (action === 'skip') {
+    if (!notice) return say('❌ No encontré esa votación.')
+    if (!(await claimEventData(payload, notice.id, 'resultState', notice.resultState, 'skipped'))) return say('✅ Ya se decidió.')
+    return say('⏭️ No se envió el ganador. Nadie lo recibió por WhatsApp.', 0, true)
+  }
   if (!restConfigured()) return say('❌ WhatsApp no está configurado en el servidor (TWILIO_*). No se envió nada.')
   if (sendingResult.has(pollId)) return say('⏳ Ya se está enviando.')
   const p = await pollInBoth(payload, pollId)
@@ -345,6 +466,7 @@ export async function sendVoteResult(payload: Payload, pollId: number, now: Date
   if (!p.poll.closesAt || new Date(p.poll.closesAt).getTime() > now.getTime()) return say('⏳ Esa votación sigue abierta. No se envió nada.')
   const win = pollWinner(p.poll, pollTally(p.poll, await siteVotesFor(payload, pollId)))
   if (!win) return say('Sin votos, sin ganador. No se envió nada.')
+  if (opts.hash !== undefined && opts.hash !== voteResultFingerprint(p, win.key)) return say(changedText('El resultado'))
   const title = (lang: Lang) => p[lang].options?.find((o) => o.key === win.key)?.title ?? win.title
 
   sendingResult.add(pollId)
@@ -364,7 +486,8 @@ export async function sendVoteResult(payload: Payload, pollId: number, now: Date
       if (!fresh || fresh.status !== 'active' || fresh.lastResultSentId === pollId) continue
       const lang = langOf(fresh.lang)
       const before = fresh.lastResultSentId ?? null
-      await payload.update({ collection: 'vote-whatsapp-optins', id: fresh.id, data: { lastResultSentId: pollId }, overrideAccess: true, depth: 0 })
+      // Marked sent in one statement before the send: only the call that marks it sends.
+      if (!(await claimOptinSend(payload, fresh.id, pollId, 'last_result_sent_id'))) continue
       try {
         await sendTemplate(fresh.phone, VOTE_TEMPLATES.result[lang], resultVars(lang, title(lang), p.poll.slug))
         sent++
@@ -378,5 +501,5 @@ export async function sendVoteResult(payload: Payload, pollId: number, now: Date
     sendingResult.delete(pollId)
   }
   if (!sent && !failed) return say('✅ Ya les había llegado a todos. No se envió nada nuevo.')
-  return say(`📣 Ganador enviado a ${sent}${failed ? ` · ❌ fallaron ${failed}. El botón de abajo reintenta solo esos.` : '.'}`, failed)
+  return say(`📣 Ganador enviado a ${sent}${failed ? ` · ❌ fallaron ${failed}. El botón de abajo reintenta solo esos.` : '.'}`, failed, true)
 }

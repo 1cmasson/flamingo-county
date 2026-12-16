@@ -54,6 +54,7 @@ import * as migration_20261119_160245_whatsapp_leads from './20261119_160245_wha
 import * as migration_20261119_181659_vote_whatsapp_broadcast from './20261119_181659_vote_whatsapp_broadcast';
 import * as migration_20261119_194006_vote_whatsapp_result from './20261119_194006_vote_whatsapp_result';
 import * as migration_20261120_051023_la_capital_domino from './20261120_051023_la_capital_domino';
+import * as migration_20261216_231827_hq_approvals_inbox from './20261216_231827_hq_approvals_inbox';
 
 export const migrations = [
   {
@@ -334,6 +335,11 @@ export const migrations = [
   {
     up: migration_20261120_051023_la_capital_domino.up,
     down: migration_20261120_051023_la_capital_domino.down,
-    name: '20261120_051023_la_capital_domino'
+    name: '20261120_051023_la_capital_domino',
+  },
+  {
+    up: migration_20261216_231827_hq_approvals_inbox.up,
+    down: migration_20261216_231827_hq_approvals_inbox.down,
+    name: '20261216_231827_hq_approvals_inbox'
   },
 ];

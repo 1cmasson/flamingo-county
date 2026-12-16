@@ -111,6 +111,7 @@ export interface Config {
     'hq-experiments': HqExperiment;
     'hq-reel-reviews': HqReelReview;
     'hq-artwork-uploads': HqArtworkUpload;
+    'hq-push-subscriptions': HqPushSubscription;
     'payload-mcp-api-keys': PayloadMcpApiKey;
     'payload-kv': PayloadKv;
     'payload-jobs': PayloadJob;
@@ -163,6 +164,7 @@ export interface Config {
     'hq-experiments': HqExperimentsSelect<false> | HqExperimentsSelect<true>;
     'hq-reel-reviews': HqReelReviewsSelect<false> | HqReelReviewsSelect<true>;
     'hq-artwork-uploads': HqArtworkUploadsSelect<false> | HqArtworkUploadsSelect<true>;
+    'hq-push-subscriptions': HqPushSubscriptionsSelect<false> | HqPushSubscriptionsSelect<true>;
     'payload-mcp-api-keys': PayloadMcpApiKeysSelect<false> | PayloadMcpApiKeysSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-jobs': PayloadJobsSelect<false> | PayloadJobsSelect<true>;
@@ -2483,6 +2485,24 @@ export interface HqArtworkUpload {
   createdAt: string;
 }
 /**
+ * Devices that get an alert when an approval is waiting. Turn them on from the HQ inbox.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "hq-push-subscriptions".
+ */
+export interface HqPushSubscription {
+  id: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user?: (number | null) | User;
+  device?: string | null;
+  lastSentAt?: string | null;
+  failures?: number | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * API keys control which collections, resources, tools, and prompts MCP clients can access
  *
  * This interface was referenced by `Config`'s JSON-Schema
@@ -3230,6 +3250,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'hq-artwork-uploads';
         value: number | HqArtworkUpload;
+      } | null)
+    | ({
+        relationTo: 'hq-push-subscriptions';
+        value: number | HqPushSubscription;
       } | null)
     | ({
         relationTo: 'payload-mcp-api-keys';
@@ -4376,6 +4400,21 @@ export interface HqArtworkUploadsSelect<T extends boolean = true> {
   media?: T;
   result?: T;
   error?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "hq-push-subscriptions_select".
+ */
+export interface HqPushSubscriptionsSelect<T extends boolean = true> {
+  endpoint?: T;
+  p256dh?: T;
+  auth?: T;
+  user?: T;
+  device?: T;
+  lastSentAt?: T;
+  failures?: T;
   updatedAt?: T;
   createdAt?: T;
 }

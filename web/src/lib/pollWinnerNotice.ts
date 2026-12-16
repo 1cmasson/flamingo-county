@@ -4,6 +4,8 @@ import { PUBLISHED } from '../fields/shared'
 import type { StoryPoll } from '../payload-types'
 import { SITE_TZ } from './dates'
 import { pollTally, pollWinner, siteVotesFor } from './storyPolls'
+import { setEventMessageId } from './hqClaim'
+import { pushOwner } from './hqPush'
 import { esc, sendMessage, telegramConfigured } from './telegram'
 import { resultAudienceCount, resultKeyboard, voteBroadcastEnabled } from './voteWhatsapp'
 import { restConfigured } from './whatsapp'
@@ -106,13 +108,23 @@ export async function announcePollWinners(payload: Payload, now: Date = new Date
       },
       overrideAccess: true,
     })
+    let n = 0
     try {
       // The WhatsApp subscribers tied to this vote get the winner only on his tap.
-      const n = win && voteBroadcastEnabled() && restConfigured() ? await resultAudienceCount(payload, poll.id) : 0
-      await sendMessage(winnerText(poll, counts, total), n ? { keyboard: resultKeyboard(poll.id, n) } : undefined)
+      n = win && voteBroadcastEnabled() && restConfigured() ? await resultAudienceCount(payload, poll.id) : 0
+      const sent = await sendMessage(winnerText(poll, counts, total), n ? { keyboard: resultKeyboard(poll.id, n) } : undefined)
+      // Kept so a send from the HQ inbox can close this message's button.
+      if (n) await setEventMessageId(payload, claim.id, sent.message_id).catch(() => undefined)
     } catch (err) {
       await payload.delete({ collection: 'hq-events', id: claim.id, overrideAccess: true }).catch(() => undefined)
       throw err
+    }
+    if (n && win) {
+      pushOwner(payload, {
+        title: `🗳️ Vote closed: ${win.title} won`,
+        body: `Send the winner to ${n} WhatsApp subscriber${n === 1 ? '' : 's'}?`,
+        tag: `vote-result-${poll.id}`,
+      })
     }
     if (win) {
       const posts = day(poll.winnerPostsOn)

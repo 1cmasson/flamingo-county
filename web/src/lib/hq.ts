@@ -34,6 +34,8 @@ import {
   telegramConfigured,
   type InlineKeyboard,
 } from './telegram'
+import { changedText, claimStatus, type DecideOpts, type Decision } from './hqClaim'
+import { pushOwner } from './hqPush'
 
 /**
  * Set on writes HQ makes to its own records, so the collection hooks that
@@ -287,6 +289,20 @@ export async function sendDraftPreview(payload: Payload, draft: HqSocialDraft): 
   })
 }
 
+/**
+ * The phone alert for a draft that just started waiting (lib/hqPush.ts), next
+ * to the Telegram preview. Sent whether or not Telegram is set up; skipped
+ * without VAPID keys. Says only what and when, never the caption.
+ */
+export function alertNewDraft(payload: Payload, draft: Pick<HqSocialDraft, 'id' | 'platforms' | 'scheduledFor' | 'format'>): void {
+  const what = draft.format === 'story' ? 'Instagram story' : (draft.platforms ?? []).join(' · ') || 'Social draft'
+  pushOwner(payload, {
+    title: `📣 Social draft #${draft.id} to approve`,
+    body: `${what} — ${miamiTime(draft.scheduledFor)}`,
+    tag: `social-${draft.id}`,
+  })
+}
+
 async function setDraft(payload: Payload, id: number, data: Partial<HqSocialDraft>) {
   return payload.update({
     collection: 'hq-social-drafts',
@@ -309,15 +325,30 @@ export async function decideDraft(
   payload: Payload,
   id: number,
   action: DraftAction,
+  opts: DecideOpts = {},
 ): Promise<string> {
+  return (await decideDraftResult(payload, id, action, opts)).text
+}
+
+/**
+ * `decideDraft` with what happened, for lib/approvals.ts: the Telegram button
+ * and the HQ inbox both land here. From the inbox (`opts.hash`), the draft
+ * must still hash to the card the owner saw.
+ */
+export async function decideDraftResult(
+  payload: Payload,
+  id: number,
+  action: DraftAction,
+  opts: DecideOpts = {},
+): Promise<Decision> {
   // Read-then-write is not atomic, and Telegram delivers webhooks concurrently,
   // so two taps can both read `pending`. One process serves every request
   // (SQLite pins the service to a single instance), so an in-memory guard
-  // closes that gap.
-  if (deciding.has(id)) return `Draft #${id} is already being handled.`
+  // stops that early; the conditional claim (lib/hqClaim.ts) is what holds.
+  if (deciding.has(id)) return { text: `Draft #${id} is already being handled.`, decided: false }
   deciding.add(id)
   try {
-    return await decide(payload, id, action)
+    return await decide(payload, id, action, opts)
   } finally {
     deciding.delete(id)
   }
@@ -347,31 +378,43 @@ async function schedulePosts(payload: Payload, draft: HqSocialDraft, backend: Ba
   return { body, response, channels }
 }
 
-async function decide(payload: Payload, id: number, action: DraftAction): Promise<string> {
+async function decide(payload: Payload, id: number, action: DraftAction, opts: DecideOpts): Promise<Decision> {
   const draft = await payload
     .findByID({ collection: 'hq-social-drafts', id, depth: 0, overrideAccess: true })
     .catch(() => null)
-  if (!draft) return `Draft #${id} no longer exists.`
-  if (draft.status !== 'pending') return `Draft #${id} is already ${draft.status}.`
+  const no = (text: string): Decision => ({ text, decided: false, telegramMessageId: draft?.telegramMessageId })
+  if (!draft) return no(`Draft #${id} no longer exists.`)
+  if (draft.status !== 'pending') return no(`Draft #${id} is already ${draft.status}.`)
+  // From the inbox: exactly the card the owner saw, or nothing.
+  if (opts.hash !== undefined && opts.hash !== draftFingerprint(draft)) return no(changedText(`Draft #${id}`))
+  // Lost the race to another tap (here or in the other channel), or edited since the read above.
+  const lost = async () => {
+    const now = await payload.findByID({ collection: 'hq-social-drafts', id, depth: 0, overrideAccess: true }).catch(() => null)
+    return no(
+      now && now.status !== 'pending'
+        ? `Draft #${id} is already ${now.status}.`
+        : `Draft #${id} was edited just as you tapped, so nothing happened. Look at it again.`,
+    )
+  }
 
   if (action === 'reject') {
-    await setDraft(payload, id, { status: 'rejected' })
+    if (!(await claimStatus(payload, 'hq-social-drafts', id, 'rejected', { unchangedSince: draft.updatedAt }))) return lost()
     await recordEvent(payload, {
       type: 'social.rejected',
       summary: `Rejected social draft #${id}`,
       refCollection: 'hq-social-drafts',
       refId: id,
     })
-    return `✖️ Draft #${id} rejected. Nothing was sent to Postiz.`
+    return { text: `✖️ Draft #${id} rejected. Nothing was sent to Postiz.`, decided: true, telegramMessageId: draft.telegramMessageId }
   }
 
-  if (draft.previewedHash !== draftFingerprint(draft)) {
+  if (opts.hash === undefined && draft.previewedHash !== draftFingerprint(draft)) {
     // Edited after the preview the owner tapped. Show the current version
     // instead of posting something they have not seen.
     void sendDraftPreview(payload, draft).catch((err) =>
       console.error('[hq] draft preview failed:', err instanceof Error ? err.message : err),
     )
-    return `Draft #${id} changed since that preview, so nothing was posted. The current version is below — approve that one.`
+    return no(`Draft #${id} changed since that preview, so nothing was posted. The current version is below — approve that one.`)
   }
 
   const files = Array.isArray(draft.media) ? draft.media.length : 0
@@ -381,9 +424,12 @@ async function decide(payload: Payload, id: number, action: DraftAction): Promis
     trialProblem(draft.trialReel, draft.platforms, draft.format) ??
     singleEventProblem(draft.format, draft.caption) ??
     languageProblem(draft.language, draft.format, draft.caption)
-  if (rule) return `🚫 Draft #${id} was not posted. ${rule} Edit it in the admin and approve the new preview.`
+  if (rule) return no(`🚫 Draft #${id} was not posted. ${rule} Edit it in the admin and approve the new preview.`)
 
-  await setDraft(payload, id, { status: 'approved', error: null })
+  // pending → approved in one statement, and only if nobody edited it since the checks above.
+  if (!(await claimStatus(payload, 'hq-social-drafts', id, 'approved', { unchangedSince: draft.updatedAt }))) return lost()
+  const yes = (text: string): Decision => ({ text, decided: true, telegramMessageId: draft.telegramMessageId })
+  if (draft.error) await setDraft(payload, id, { error: null })
   try {
     const platforms = (draft.platforms ?? []) as Platform[]
     const backend = newPostsBackend()
@@ -406,7 +452,7 @@ async function decide(payload: Payload, id: number, action: DraftAction): Promis
       refCollection: 'hq-social-drafts',
       refId: id,
     })
-    return `✅ Draft #${id} scheduled on ${esc(platforms.join(', '))} for ${esc(when)}.`
+    return yes(`✅ Draft #${id} scheduled on ${esc(platforms.join(', '))} for ${esc(when)}.`)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await setDraft(payload, id, { status: 'failed', error: message })
@@ -417,7 +463,7 @@ async function decide(payload: Payload, id: number, action: DraftAction): Promis
       refId: id,
       data: { error: message },
     })
-    return `⚠️ Draft #${id} failed: ${esc(message)}\nSet it back to Pending in the admin to try again.`
+    return yes(`⚠️ Draft #${id} failed: ${esc(message)}\nSet it back to Pending in the admin to try again.`)
   }
 }
 

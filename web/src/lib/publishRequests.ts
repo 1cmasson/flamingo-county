@@ -2,6 +2,8 @@ import type { CollectionSlug, GlobalSlug, Payload } from 'payload'
 
 import type { HqPublishRequest } from '../payload-types'
 import { recordEvent } from './hq'
+import { changedText, claimStatus, fingerprint, type DecideOpts, type Decision } from './hqClaim'
+import { pushOwner } from './hqPush'
 import { clip, esc, ownerChatId, resolveButtons, sendMessage, telegramConfigured, type InlineKeyboard } from './telegram'
 
 /**
@@ -357,10 +359,12 @@ export async function requestPublish(
     throw new Error(`Could not reach the owner on Telegram, so nothing was filed (${err instanceof Error ? err.message : err}).`)
   }
   await setRequest(payload, request.id, { telegramMessageId: sent.message_id })
+  pushOwner(payload, { title: `🌐 Publish request #${request.id}`, body: label, tag: `publish-${request.id}` })
 
   // Only one live question per page: an older preview can't be approved.
   for (const old of older.docs) {
-    await setRequest(payload, old.id, { status: 'superseded' })
+    // Only if still pending: one the owner just decided keeps its answer.
+    if (!(await claimStatus(payload, 'hq-publish-requests', old.id, 'superseded'))) continue
     if (old.telegramMessageId) {
       await resolveButtons(ownerChatId()!, old.telegramMessageId, `Replaced by #${request.id}.`).catch(() => undefined)
     }
@@ -391,50 +395,85 @@ export async function decidePublish(
   id: number,
   action: 'publish' | 'reject',
   now: Date = new Date(),
+  opts: DecideOpts = {},
 ): Promise<string> {
-  if (deciding.has(id)) return `#${id} is already being handled.`
+  return (await decidePublishResult(payload, id, action, now, opts)).text
+}
+
+/** `decidePublish` with what happened (lib/approvals.ts): Telegram and the HQ inbox both land here. */
+export async function decidePublishResult(
+  payload: Payload,
+  id: number,
+  action: 'publish' | 'reject',
+  now: Date = new Date(),
+  opts: DecideOpts = {},
+): Promise<Decision> {
+  if (deciding.has(id)) return { text: `#${id} is already being handled.`, decided: false }
   deciding.add(id)
   try {
-    return await decide(payload, id, action, now)
+    return await decide(payload, id, action, now, opts)
   } finally {
     deciding.delete(id)
   }
 }
 
-async function decide(payload: Payload, id: number, action: 'publish' | 'reject', now: Date): Promise<string> {
+/**
+ * What the inbox card shows and its hash binds: the request (its change list
+ * and the draft version it was made from). The draft itself is checked
+ * against `draftStamp` at Publish, as from Telegram.
+ */
+export function publishFingerprint(
+  r: Pick<HqPublishRequest, 'id' | 'collection' | 'targetId' | 'draftStamp' | 'title' | 'preview'>,
+): string {
+  return fingerprint(['publish', r.id, r.collection, r.targetId, r.draftStamp ?? null, r.title ?? null, r.preview ?? null])
+}
+
+async function decide(payload: Payload, id: number, action: 'publish' | 'reject', now: Date, opts: DecideOpts): Promise<Decision> {
   const r = await payload
     .findByID({ collection: 'hq-publish-requests', id, depth: 0, overrideAccess: true })
     .catch(() => null)
-  if (!r) return `No publish request #${id}.`
-  if (r.status !== 'pending') return `#${id} is already ${r.status}.`
+  const no = (text: string): Decision => ({ text, decided: false, telegramMessageId: r?.telegramMessageId })
+  const yes = (text: string): Decision => ({ text, decided: true, telegramMessageId: r?.telegramMessageId })
+  if (!r) return no(`No publish request #${id}.`)
+  if (r.status !== 'pending') return no(`#${id} is already ${r.status}.`)
   if (r.expiresAt && new Date(r.expiresAt).getTime() < now.getTime()) {
-    await setRequest(payload, id, { status: 'expired' })
-    return `#${id} expired. Ask Claude to request it again.`
+    await claimStatus(payload, 'hq-publish-requests', id, 'expired')
+    return no(`#${id} expired. Ask Claude to request it again.`)
+  }
+  if (opts.hash !== undefined && opts.hash !== publishFingerprint(r)) return no(changedText(`Request #${id}`))
+  const lost = async () => {
+    const again = await payload.findByID({ collection: 'hq-publish-requests', id, depth: 0, overrideAccess: true }).catch(() => null)
+    return no(`#${id} is already ${again?.status ?? 'handled'}.`)
   }
 
   if (action === 'reject') {
-    await setRequest(payload, id, { status: 'rejected' })
+    if (!(await claimStatus(payload, 'hq-publish-requests', id, 'rejected'))) return lost()
     await recordEvent(payload, { type: 'site.publish_rejected', summary: `Rejected: ${r.title ?? ''}`, refCollection: 'hq-publish-requests', refId: id })
-    return `✖️ Not published. The draft stays a draft.`
+    return yes(`✖️ Not published. The draft stays a draft.`)
   }
 
   const collection = r.collection as Publishable | PublishableGlobal
   const latest = await latestDraft(payload, collection, r.targetId)
   if (!latest) {
-    await setRequest(payload, id, { status: 'failed', error: 'The document no longer exists.' })
-    return `#${id}: the document no longer exists.`
+    if (!(await claimStatus(payload, 'hq-publish-requests', id, 'failed'))) return lost()
+    await setRequest(payload, id, { error: 'The document no longer exists.' })
+    return yes(`#${id}: the document no longer exists.`)
   }
   if (String(latest.updatedAt ?? '') !== (r.draftStamp ?? '')) {
     // Edited after this preview: show what would actually go out instead.
-    await setRequest(payload, id, { status: 'stale' })
+    if (!(await claimStatus(payload, 'hq-publish-requests', id, 'stale'))) return lost()
     try {
       const again = await requestPublish(payload, { collection, id: r.targetId, reason: r.reason ?? undefined })
-      return `The draft changed after this preview, so nothing was published. The current version is #${again.requestId}.`
+      return yes(`The draft changed after this preview, so nothing was published. The current version is #${again.requestId}.`)
     } catch (err) {
-      return `The draft changed after this preview, so nothing was published (${esc(err instanceof Error ? err.message : String(err))}).`
+      return yes(`The draft changed after this preview, so nothing was published (${esc(err instanceof Error ? err.message : String(err))}).`)
     }
   }
 
+  // pending → published before the publish itself, in one statement, so a
+  // second tap (either channel) can't publish again; set back to failed below
+  // if the publish doesn't go through.
+  if (!(await claimStatus(payload, 'hq-publish-requests', id, 'published'))) return lost()
   try {
     // Publishing builds on the latest version — the draft just checked — so
     // this publishes exactly what the owner was shown, in every language.
@@ -459,17 +498,17 @@ async function decide(payload: Payload, id: number, action: 'publish' | 'reject'
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await setRequest(payload, id, { status: 'failed', error: message })
-    return `⚠️ Not published: ${esc(message)}`
+    return yes(`⚠️ Not published: ${esc(message)}`)
   }
 
-  await setRequest(payload, id, { status: 'published', error: null })
+  if (r.error) await setRequest(payload, id, { error: null })
   await recordEvent(payload, {
     type: 'site.published',
     summary: `Published: ${r.title ?? ''}`,
     refCollection: collection,
     refId: r.targetId,
   })
-  return `🌐 Published: ${esc(r.title ?? '')}`
+  return yes(`🌐 Published: ${esc(r.title ?? '')}`)
 }
 
 /** Where a request stands, for Claude. */
