@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { staffOnly } from '../fields/shared'
+import { isOwnerUser } from '../lib/hqOwner'
 
 /**
  * The owner's devices that get an alert when something waits for his tap
@@ -12,7 +12,15 @@ import { staffOnly } from '../fields/shared'
  */
 export const HqPushSubscriptions: CollectionConfig = {
   slug: 'hq-push-subscriptions',
-  access: staffOnly,
+  // Rows are written only by app/api/hq/push (owner-checked, local API). Through
+  // the admin or REST, only the owner may see or remove his devices, and nobody
+  // may add or change one: another login could otherwise route the alerts to itself.
+  access: {
+    read: ({ req }) => isOwnerUser(req.user),
+    delete: ({ req }) => isOwnerUser(req.user),
+    create: () => false,
+    update: () => false,
+  },
   admin: {
     group: 'HQ',
     useAsTitle: 'device',

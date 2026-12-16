@@ -158,6 +158,14 @@ describe('the HQ approvals inbox', () => {
       expect((await spendRow(id)).status).toBe('approved')
       expect((await loadApprovals(payload)).some((c) => c.kind === 'spend' && c.id === id)).toBe(false)
     })
+
+    it('an expired request is left off the inbox', async () => {
+      fakeTelegram()
+      const id = await newSpend()
+      expect((await loadApprovals(payload)).some((c) => c.kind === 'spend' && c.id === id)).toBe(true)
+      const later = new Date(Date.now() + 7 * 3_600_000)
+      expect((await loadApprovals(payload, later)).some((c) => c.kind === 'spend' && c.id === id)).toBe(false)
+    })
   })
 
   /* ------------------------------------------------------ bound to what he saw */
@@ -290,6 +298,20 @@ describe('the HQ approvals inbox', () => {
       expect((await post({ origin: SITE, cookie: otherCookie, 'x-hq-csrf': csrfToken({ id: other.id, email: otherEmail }) })).status).toBe(403)
       expect((await post({ origin: SITE, cookie: ownerCookie, 'x-hq-csrf': ownerToken() })).status).toBe(200)
       expect((await payload.count({ collection: 'hq-push-subscriptions', overrideAccess: true })).totalDocs).toBe(1)
+    })
+
+    it('only the push route writes devices: another admin can’t add or see one through the API', async () => {
+      const req = { user: { ...other, collection: 'users' } } as never
+      await expect(
+        payload.create({
+          collection: 'hq-push-subscriptions',
+          data: { endpoint: 'https://push.example.com/other', p256dh: 'p', auth: 'a' },
+          overrideAccess: false,
+          req,
+        }),
+      ).rejects.toThrow()
+      await payload.create({ collection: 'hq-push-subscriptions', data: { endpoint: 'https://push.example.com/mine', p256dh: 'p', auth: 'a' }, overrideAccess: true })
+      await expect(payload.find({ collection: 'hq-push-subscriptions', overrideAccess: false, req })).rejects.toThrow()
     })
 
     it('there is no MCP tool that approves or decides', () => {

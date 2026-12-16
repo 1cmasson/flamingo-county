@@ -323,7 +323,12 @@ async function voteResultCards(payload: Payload, now: Date): Promise<InboxCard[]
   return out
 }
 
-/** Every waiting item, newest first. */
+/**
+ * Every waiting item, newest first. A request past its expiry (a paid step
+ * after 6 hours, an email after 24, a publish request after 72) is left out:
+ * its status only turns `expired` when someone taps it, and a tap could only
+ * say so. Claude has to ask again.
+ */
 export async function loadApprovals(payload: Payload, now: Date = new Date()): Promise<InboxCard[]> {
   const groups = await Promise.all([
     socialCards(payload, now),
@@ -333,5 +338,8 @@ export async function loadApprovals(payload: Payload, now: Date = new Date()): P
     voteCards(payload, now),
     voteResultCards(payload, now),
   ])
-  return groups.flat().sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+  return groups
+    .flat()
+    .filter((c) => !c.expired)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
 }

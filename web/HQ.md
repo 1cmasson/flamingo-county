@@ -157,7 +157,8 @@ or photo, caption, platforms, Miami time), site publish requests (the change
 list and a link to the draft), paid steps (cost and the exact command), emails
 (every word, with the To, Cc and Subject), the weekly vote's WhatsApp notice
 and the vote winner's WhatsApp send. It lists by status, so a draft whose
-Telegram preview never went out still shows. Built for the iPhone.
+Telegram preview never went out still shows; a request past its expiry
+doesn't. Built for the iPhone.
 
 **Telegram keeps working beside it.** Both channels call the same
 `decide` (`src/lib/approvals.ts`), and every item moves out of `pending` in a
